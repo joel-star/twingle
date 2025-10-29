@@ -1,58 +1,61 @@
-import streamlit as st
 import requests
 import json
 from requests.auth import HTTPBasicAuth
 
-st.set_page_config(page_title="Kafka Connect Fetcher", page_icon="🧩", layout="centered")
+# ===== CONFIGURATION =====
+CONNECT_URL = "https://dfw-vd-sdp02.dev.svbank.com:8083"
+OUTPUT_FILE = "kafka_connector_status_report.txt"
 
-st.title("🧩 Kafka Connectors Fetcher")
+# If authentication required:
+AUTH = None  # Example: HTTPBasicAuth("user", "password")
+# ==========================
 
-# --- Input Section ---
-st.subheader("🔧 Configuration")
-connect_url = st.text_input("Kafka Connect URL", "https://dfw-vd-sdp02.dev.svbank.com:8083")
-output_file = st.text_input("Output file path", "sandbox_connectors.txt")
-use_auth = st.checkbox("Use Authentication")
-
-auth = None
-if use_auth:
-    username = st.text_input("Username", "")
-    password = st.text_input("Password", "", type="password")
-    if username and password:
-        auth = HTTPBasicAuth(username, password)
-
-# --- Fetch Button ---
-if st.button("Fetch Connectors"):
+def main():
     try:
-        st.write("⏳ Fetching connectors...")
-
-        response = requests.get(f"{connect_url}/connectors", auth=auth, verify=False)
-        response.raise_for_status()
-        connectors = response.json()
+        # --- 1️⃣ Fetch all connectors ---
+        connectors_resp = requests.get(f"{CONNECT_URL}/connectors", auth=AUTH, verify=False)
+        connectors_resp.raise_for_status()
+        connectors = connectors_resp.json()
 
         if not connectors:
-            st.warning("No connectors found.")
-        else:
-            with open(output_file, "w") as f:
-                f.write(f"Kafka Connectors from {connect_url}\n")
-                f.write("=" * 80 + "\n\n")
+            print("No connectors found.")
+            return
 
-                for connector in connectors:
-                    f.write(f"Connector Name: {connector}\n")
+        # --- 2️⃣ Fetch plugin versions ---
+        plugins_resp = requests.get(f"{CONNECT_URL}/connector-plugins", auth=AUTH, verify=False)
+        plugins_resp.raise_for_status()
+        plugins = plugins_resp.json()
 
-                    config_url = f"{connect_url}/connectors/{connector}/config"
-                    config_resp = requests.get(config_url, auth=auth, verify=False)
-                    config_resp.raise_for_status()
-                    config = config_resp.json()
+        with open(OUTPUT_FILE, "w") as f:
+            f.write(f"Kafka Connector Status Report from {CONNECT_URL}\n")
+            f.write("=" * 100 + "\n\n")
 
-                    f.write("Configuration:\n")
-                    f.write(json.dumps(config, indent=4))
-                    f.write("\n" + "-" * 80 + "\n\n")
+            # Write plugin info
+            f.write("🔌 Available Connector Plugins:\n")
+            for plugin in plugins:
+                f.write(f"- Class: {plugin.get('class', '')}\n")
+                f.write(f"  Type: {plugin.get('type', '')}\n")
+                f.write(f"  Version: {plugin.get('version', '')}\n\n")
 
-            st.success(f"✅ All connector details saved to '{output_file}'")
+            f.write("=" * 100 + "\n\n")
+            f.write("🔗 Connector Status Summary:\n\n")
 
-            with open(output_file, "r") as file:
-                content = file.read()
-                st.text_area("📄 Output Preview", content, height=300)
+            # --- 3️⃣ For each connector, get status ---
+            for connector in connectors:
+                status_url = f"{CONNECT_URL}/connectors/{connector}/status"
+                try:
+                    status_resp = requests.get(status_url, auth=AUTH, verify=False)
+                    status_resp.raise_for_status()
+                    status_data = status_resp.json()
+                    state = status_data.get("connector", {}).get("state", "UNKNOWN")
+                    f.write(f"{connector}: {state}\n")
+                except requests.exceptions.RequestException as e:
+                    f.write(f"{connector}: ❌ Error fetching status - {e}\n")
+
+        print(f"✅ Connector status report generated successfully: {OUTPUT_FILE}")
 
     except requests.exceptions.RequestException as e:
-        st.error(f"❌ Error fetching connectors: {e}")
+        print(f"❌ Error fetching connectors: {e}")
+
+if __name__ == "__main__":
+    main()
